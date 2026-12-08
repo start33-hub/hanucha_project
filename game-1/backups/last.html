@@ -1,0 +1,334 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<title>כדורגל</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #0b2a12; overflow: hidden; }
+  body { display: flex; align-items: center; justify-content: center; }
+  canvas { display: block; }
+</style>
+</head>
+<body>
+<canvas id="game" width="960" height="540"></canvas>
+<script>
+const KIT = 'https://startupkid-arcade.vercel.app/kit/';
+
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+const W = 960, H = 540;
+
+// המסך גדל למלא את החלון בלי להתעוות
+function resize() {
+  const s = Math.min(window.innerWidth / W, window.innerHeight / H);
+  canvas.style.width = (W * s) + 'px';
+  canvas.style.height = (H * s) + 'px';
+}
+window.addEventListener('resize', resize);
+resize();
+
+// השחקן: הגיבור מהערכה
+const heroImg = new Image();
+heroImg.src = KIT + 'characters/heroes/boy.webp';
+const hero = {
+  x: W / 2,
+  y: H / 2,
+  w: 44 * 0.6,   // 26
+  h: 150 * 0.6,  // 90
+  speed: 260,
+  facing: 1
+};
+
+// מקשים
+const keys = {};
+window.addEventListener('keydown', e => {
+  keys[e.code] = true;
+  if (e.code.startsWith('Arrow') || e.code === 'Space') e.preventDefault();
+});
+window.addEventListener('keyup', e => { keys[e.code] = false; });
+
+// גבולות המגרש
+const FIELD = { left: 40, top: 30, right: W - 40, bottom: H - 30 };
+const GOAL_H = 120;
+
+// הכדור
+const ball = { x: W / 2 + 60, y: H / 2, vx: 0, vy: 0, r: 11, spin: 0 };
+let goals = 0;
+let goalMsg = 0;   // כמה זמן מראים "גול!"
+
+function resetBall() {
+  ball.x = W / 2 + 60; ball.y = H / 2; ball.vx = 0; ball.vy = 0;
+}
+
+// השוער של הקבוצה השנייה
+const keeperImg = new Image();
+keeperImg.src = KIT + 'characters/heroes/girl.webp';
+const keeper = { x: FIELD.right - 28, y: H / 2, w: 47 * 0.6, h: 150 * 0.6, speed: 150 };
+let saveMsg = 0;   // כמה זמן מראים "הצלה!"
+
+function updateKeeper(dt) {
+  // השוער זז למעלה ולמטה מול השער, אחרי הכדור
+  const target = Math.max(H / 2 - GOAL_H / 2, Math.min(H / 2 + GOAL_H / 2, ball.y));
+  const diff = target - keeper.y;
+  const step = keeper.speed * dt;
+  keeper.y += Math.max(-step, Math.min(step, diff));
+
+  // הכדור פוגע בשוער: קופץ חזרה
+  const halfW = keeper.w / 2 + ball.r;
+  const halfH = keeper.h / 2 + ball.r;
+  if (Math.abs(ball.x - keeper.x) < halfW && Math.abs(ball.y - keeper.y) < halfH && ball.vx > -50) {
+    ball.x = keeper.x - halfW;
+    ball.vx = -Math.max(250, Math.abs(ball.vx) * 0.6);
+    ball.vy = (ball.y - keeper.y) * 4 + (Math.random() - 0.5) * 120;
+    if (Math.abs(ball.vx) > 260) { saveMsg = 1; beep(140, 0.15, 'sawtooth', 0.12); }
+  }
+}
+
+function drawKeeper(dt) {
+  ctx.fillStyle = 'rgba(0,0,0,0.25)';
+  ctx.beginPath();
+  ctx.ellipse(keeper.x, keeper.y + keeper.h / 2 - 2, 16, 5, 0, 0, Math.PI * 2);
+  ctx.fill();
+  if (keeperImg.complete && keeperImg.naturalWidth) {
+    ctx.save();
+    ctx.translate(keeper.x, keeper.y);
+    ctx.scale(-1, 1);   // מסתכלת שמאלה, אל המגרש
+    ctx.drawImage(keeperImg, -keeper.w / 2, -keeper.h / 2, keeper.w, keeper.h);
+    ctx.restore();
+  }
+  if (saveMsg > 0) {
+    saveMsg -= dt;
+    ctx.font = 'bold 26px Arial';
+    ctx.textAlign = 'center';
+    ctx.direction = 'rtl';
+    ctx.lineWidth = 4;
+    ctx.strokeStyle = '#1a4d1c';
+    ctx.strokeText('הצלה!', keeper.x - 40, keeper.y - keeper.h / 2 - 10);
+    ctx.fillStyle = '#fff';
+    ctx.fillText('הצלה!', keeper.x - 40, keeper.y - keeper.h / 2 - 10);
+  }
+}
+
+// צלילים קצרים בקוד
+let audio = null;
+function beep(freq, dur, type, vol) {
+  try {
+    if (!audio) audio = new (window.AudioContext || window.webkitAudioContext)();
+    const o = audio.createOscillator(), g = audio.createGain();
+    o.type = type || 'sine';
+    o.frequency.value = freq;
+    g.gain.setValueAtTime(vol || 0.15, audio.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.001, audio.currentTime + dur);
+    o.connect(g); g.connect(audio.destination);
+    o.start(); o.stop(audio.currentTime + dur);
+  } catch (err) {}
+}
+
+function updateBall(dt) {
+  // השחקן נוגע בכדור: דוחף אותו קצת (כדרור)
+  const feetY = hero.y + hero.h / 2 - 12;
+  let ddx = ball.x - hero.x, ddy = ball.y - feetY;
+  let dist = Math.hypot(ddx, ddy);
+  const touch = ball.r + 16;
+  if (dist < touch && dist > 0) {
+    const nx = ddx / dist, ny = ddy / dist;
+    ball.x = hero.x + nx * touch;
+    ball.y = feetY + ny * touch;
+    ball.vx = nx * 220;
+    ball.vy = ny * 220;
+  }
+
+  // בעיטה ברווח כשהכדור קרוב
+  if (keys['Space'] && !hero.kicked) {
+    hero.kicked = true;
+    if (dist < touch + 22) {
+      const nx = dist > 0 ? ddx / dist : hero.facing, ny = dist > 0 ? ddy / dist : 0;
+      ball.vx = nx * 650;
+      ball.vy = ny * 650;
+      beep(180, 0.12, 'triangle', 0.25);
+    }
+  }
+  if (!keys['Space']) hero.kicked = false;
+
+  // תנועה וחיכוך
+  ball.x += ball.vx * dt;
+  ball.y += ball.vy * dt;
+  const f = Math.pow(0.35, dt);
+  ball.vx *= f; ball.vy *= f;
+  ball.spin += (ball.vx / ball.r) * dt;
+
+  const inGoalZone = ball.y > H / 2 - GOAL_H / 2 && ball.y < H / 2 + GOAL_H / 2;
+
+  // גול בשער הימני
+  if (ball.x > FIELD.right && inGoalZone) {
+    goals++;
+    goalMsg = 1.5;
+    beep(523, 0.15, 'square', 0.12);
+    setTimeout(() => beep(659, 0.15, 'square', 0.12), 120);
+    setTimeout(() => beep(784, 0.3, 'square', 0.12), 240);
+    resetBall();
+    return;
+  }
+
+  // קפיצה מהקירות
+  if (ball.y < FIELD.top + ball.r) { ball.y = FIELD.top + ball.r; ball.vy = Math.abs(ball.vy) * 0.7; }
+  if (ball.y > FIELD.bottom - ball.r) { ball.y = FIELD.bottom - ball.r; ball.vy = -Math.abs(ball.vy) * 0.7; }
+  if (ball.x < FIELD.left + ball.r) { ball.x = FIELD.left + ball.r; ball.vx = Math.abs(ball.vx) * 0.7; }
+  if (ball.x > FIELD.right - ball.r && !inGoalZone) { ball.x = FIELD.right - ball.r; ball.vx = -Math.abs(ball.vx) * 0.7; }
+}
+
+function drawBall() {
+  ctx.fillStyle = 'rgba(0,0,0,0.25)';
+  ctx.beginPath();
+  ctx.ellipse(ball.x, ball.y + ball.r - 1, ball.r, 4, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.save();
+  ctx.translate(ball.x, ball.y);
+  ctx.rotate(ball.spin);
+  ctx.fillStyle = '#fff';
+  ctx.beginPath();
+  ctx.arc(0, 0, ball.r, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#222';
+  ctx.beginPath();
+  ctx.arc(0, 0, 4, 0, Math.PI * 2);
+  ctx.fill();
+  for (let i = 0; i < 5; i++) {
+    const a = i * Math.PI * 2 / 5;
+    ctx.beginPath();
+    ctx.arc(Math.cos(a) * 8, Math.sin(a) * 8, 2.5, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.strokeStyle = '#222';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.arc(0, 0, ball.r, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawScore(dt) {
+  ctx.fillStyle = 'rgba(0,0,0,0.45)';
+  ctx.fillRect(W - 150, 34, 120, 34);
+  ctx.fillStyle = '#fff';
+  ctx.font = 'bold 20px Arial';
+  ctx.textAlign = 'center';
+  ctx.direction = 'rtl';
+  ctx.fillText('גולים: ' + goals, W - 90, 58);
+
+  if (goalMsg > 0) {
+    goalMsg -= dt;
+    const s = 1 + Math.min(0.4, (1.5 - goalMsg) * 1.5);
+    ctx.save();
+    ctx.translate(W / 2, H / 2 - 120);
+    ctx.scale(s, s);
+    ctx.font = 'bold 64px Arial';
+    ctx.lineWidth = 6;
+    ctx.strokeStyle = '#1a4d1c';
+    ctx.strokeText('גול!', 0, 0);
+    ctx.fillStyle = '#ffd84a';
+    ctx.fillText('גול!', 0, 0);
+    ctx.restore();
+  }
+}
+
+function update(dt) {
+  let dx = 0, dy = 0;
+  if (keys['ArrowLeft'] || keys['KeyA']) dx -= 1;
+  if (keys['ArrowRight'] || keys['KeyD']) dx += 1;
+  if (keys['ArrowUp'] || keys['KeyW']) dy -= 1;
+  if (keys['ArrowDown'] || keys['KeyS']) dy += 1;
+  if (dx && dy) { dx *= 0.7071; dy *= 0.7071; }
+  if (dx) hero.facing = dx > 0 ? 1 : -1;
+
+  hero.x += dx * hero.speed * dt;
+  hero.y += dy * hero.speed * dt;
+
+  // נשאר בתוך המגרש
+  hero.x = Math.max(FIELD.left + hero.w / 2, Math.min(FIELD.right - hero.w / 2, hero.x));
+  hero.y = Math.max(FIELD.top + hero.h / 2, Math.min(FIELD.bottom - hero.h / 2, hero.y));
+}
+
+function drawField() {
+  // דשא עם פסים
+  const stripes = 12;
+  const sw = W / stripes;
+  for (let i = 0; i < stripes; i++) {
+    ctx.fillStyle = i % 2 === 0 ? '#3c9a3f' : '#35903a';
+    ctx.fillRect(i * sw, 0, sw + 1, H);
+  }
+
+  ctx.strokeStyle = 'rgba(255,255,255,0.9)';
+  ctx.lineWidth = 4;
+
+  // קו מסגרת
+  ctx.strokeRect(FIELD.left, FIELD.top, FIELD.right - FIELD.left, FIELD.bottom - FIELD.top);
+  // קו אמצע
+  ctx.beginPath();
+  ctx.moveTo(W / 2, FIELD.top);
+  ctx.lineTo(W / 2, FIELD.bottom);
+  ctx.stroke();
+  // עיגול אמצע
+  ctx.beginPath();
+  ctx.arc(W / 2, H / 2, 70, 0, Math.PI * 2);
+  ctx.stroke();
+  // רחבות
+  const boxH = 220, boxW = 110;
+  ctx.strokeRect(FIELD.left, H / 2 - boxH / 2, boxW, boxH);
+  ctx.strokeRect(FIELD.right - boxW, H / 2 - boxH / 2, boxW, boxH);
+  // שערים
+  const goalH = 120;
+  ctx.fillStyle = 'rgba(255,255,255,0.25)';
+  ctx.fillRect(FIELD.left - 24, H / 2 - goalH / 2, 24, goalH);
+  ctx.fillRect(FIELD.right, H / 2 - goalH / 2, 24, goalH);
+  ctx.strokeRect(FIELD.left - 24, H / 2 - goalH / 2, 24, goalH);
+  ctx.strokeRect(FIELD.right, H / 2 - goalH / 2, 24, goalH);
+}
+
+function drawHero() {
+  // צל
+  ctx.fillStyle = 'rgba(0,0,0,0.25)';
+  ctx.beginPath();
+  ctx.ellipse(hero.x, hero.y + hero.h / 2 - 2, 16, 5, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  if (heroImg.complete && heroImg.naturalWidth) {
+    ctx.save();
+    ctx.translate(hero.x, hero.y);
+    ctx.scale(hero.facing, 1);
+    ctx.drawImage(heroImg, -hero.w / 2, -hero.h / 2, hero.w, hero.h);
+    ctx.restore();
+  }
+}
+
+function drawHint() {
+  ctx.fillStyle = 'rgba(0,0,0,0.35)';
+  ctx.fillRect(W / 2 - 200, 4, 400, 24);
+  ctx.fillStyle = '#fff';
+  ctx.font = 'bold 16px Arial';
+  ctx.textAlign = 'center';
+  ctx.direction = 'rtl';
+  ctx.fillText('חיצים או WASD לזוז · רווח לבעוט · שער ימני', W / 2, 22);
+}
+
+let last = performance.now();
+function loop(now) {
+  const dt = Math.min(0.05, (now - last) / 1000);
+  last = now;
+  update(dt);
+  updateBall(dt);
+  updateKeeper(dt);
+  drawField();
+  drawKeeper(dt);
+  // מי שלמטה יותר מצויר מעל
+  if (ball.y + ball.r < hero.y + hero.h / 2) { drawBall(); drawHero(); }
+  else { drawHero(); drawBall(); }
+  drawHint();
+  drawScore(dt);
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
