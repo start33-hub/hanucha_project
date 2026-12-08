@@ -56,6 +56,62 @@ const ball = { x: W / 2 + 60, y: H / 2, vx: 0, vy: 0, r: 11, spin: 0 };
 let goals = 0;
 let goalMsg = 0;   // כמה זמן מראים "גול!"
 
+// ניצחון והפסד
+const GOALS_TO_WIN = 5;   // כמה גולים צריך כדי לנצח
+const GAME_TIME = 60;     // כמה שניות יש
+let timeLeft = GAME_TIME;
+let state = 'play';       // 'play' / 'win' / 'lose'
+let endWait = 0;          // הפסקה קטנה לפני שאפשר להתחיל מחדש
+
+function restart() {
+  goals = 0; goalMsg = 0; timeLeft = GAME_TIME;
+  hero.x = W / 2; hero.y = H / 2;
+  keeper.y = H / 2;
+  resetBall();
+  state = 'play';
+}
+
+function endGame(result) {
+  state = result;
+  endWait = 0.8;
+  if (result === 'win') {
+    [523, 659, 784, 1047].forEach((f, i) => setTimeout(() => beep(f, 0.25, 'square', 0.12), i * 150));
+  } else {
+    [392, 330, 262].forEach((f, i) => setTimeout(() => beep(f, 0.3, 'triangle', 0.15), i * 200));
+  }
+}
+
+// במסך הסיום: לחיצה בעכבר או כל מקש מתחילים מחדש
+function tryRestart() {
+  if (state !== 'play' && endWait <= 0) restart();
+}
+window.addEventListener('keydown', tryRestart);
+canvas.addEventListener('mousedown', tryRestart);
+
+function drawEndScreen() {
+  ctx.fillStyle = 'rgba(0,0,0,0.6)';
+  ctx.fillRect(0, 0, W, H);
+  ctx.textAlign = 'center';
+  ctx.direction = 'rtl';
+  ctx.font = 'bold 72px Arial';
+  ctx.lineWidth = 8;
+  ctx.strokeStyle = '#1a4d1c';
+  const title = state === 'win' ? 'ניצחת!' : 'נגמר הזמן!';
+  ctx.strokeText(title, W / 2, H / 2 - 50);
+  ctx.fillStyle = state === 'win' ? '#ffd84a' : '#fff';
+  ctx.fillText(title, W / 2, H / 2 - 50);
+  ctx.font = 'bold 28px Arial';
+  ctx.fillStyle = '#fff';
+  ctx.fillText('הבקעת ' + goals + ' גולים מתוך ' + GOALS_TO_WIN, W / 2, H / 2 + 10);
+  if (endWait <= 0) {
+    ctx.font = '22px Arial';
+    ctx.fillText('לחיצה או כל מקש כדי לשחק שוב', W / 2, H / 2 + 60);
+  }
+  ctx.font = '16px Arial';
+  ctx.fillStyle = 'rgba(255,255,255,0.8)';
+  ctx.fillText('גרפיקה ומוזיקה: ערכת הסטודיו של Startup Kid', W / 2, H - 20);
+}
+
 function resetBall() {
   ball.x = W / 2 + 60; ball.y = H / 2; ball.vx = 0; ball.vy = 0;
 }
@@ -163,6 +219,7 @@ function updateBall(dt) {
   if (ball.x > FIELD.right && inGoalZone) {
     goals++;
     goalMsg = 1.5;
+    if (goals >= GOALS_TO_WIN) { resetBall(); endGame('win'); return; }
     beep(523, 0.15, 'square', 0.12);
     setTimeout(() => beep(659, 0.15, 'square', 0.12), 120);
     setTimeout(() => beep(784, 0.3, 'square', 0.12), 240);
@@ -210,12 +267,16 @@ function drawBall() {
 
 function drawScore(dt) {
   ctx.fillStyle = 'rgba(0,0,0,0.45)';
-  ctx.fillRect(W - 150, 34, 120, 34);
+  ctx.fillRect(W - 180, 34, 150, 34);
+  ctx.fillRect(30, 34, 130, 34);
   ctx.fillStyle = '#fff';
   ctx.font = 'bold 20px Arial';
   ctx.textAlign = 'center';
   ctx.direction = 'rtl';
-  ctx.fillText('גולים: ' + goals, W - 90, 58);
+  ctx.fillText('גולים: ' + goals + ' / ' + GOALS_TO_WIN, W - 105, 58);
+  // השעון: אדום ב-10 השניות האחרונות
+  ctx.fillStyle = timeLeft <= 10 ? '#ff7070' : '#fff';
+  ctx.fillText('⏱ ' + Math.ceil(timeLeft), 95, 58);
 
   if (goalMsg > 0) {
     goalMsg -= dt;
@@ -316,9 +377,15 @@ let last = performance.now();
 function loop(now) {
   const dt = Math.min(0.05, (now - last) / 1000);
   last = now;
-  update(dt);
-  updateBall(dt);
-  updateKeeper(dt);
+  if (state === 'play') {
+    update(dt);
+    updateBall(dt);
+    updateKeeper(dt);
+    timeLeft -= dt;
+    if (timeLeft <= 0) { timeLeft = 0; endGame('lose'); }
+  } else {
+    endWait -= dt;
+  }
   drawField();
   drawKeeper(dt);
   // מי שלמטה יותר מצויר מעל
@@ -326,6 +393,7 @@ function loop(now) {
   else { drawHero(); drawBall(); }
   drawHint();
   drawScore(dt);
+  if (state !== 'play') drawEndScreen();
   requestAnimationFrame(loop);
 }
 requestAnimationFrame(loop);

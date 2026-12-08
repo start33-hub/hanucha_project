@@ -151,6 +151,8 @@ function drawKeeper(dt) {
     ctx.scale(-1, 1);   // מסתכלת שמאלה, אל המגרש
     ctx.drawImage(keeperImg, -keeper.w / 2, -keeper.h / 2, keeper.w, keeper.h);
     ctx.restore();
+  } else {
+    drawSimplePlayer(keeper.x, keeper.y, keeper.h, '#e04848', '#ffd84a');
   }
   if (saveMsg > 0) {
     saveMsg -= dt;
@@ -360,7 +362,34 @@ function drawHero() {
     ctx.scale(hero.facing, 1);
     ctx.drawImage(heroImg, -hero.w / 2, -hero.h / 2, hero.w, hero.h);
     ctx.restore();
+  } else {
+    drawSimplePlayer(hero.x, hero.y, hero.h, '#3a6ee8', '#ffffff');
   }
+}
+
+// ציור פשוט של שחקן, כשהתמונה מהערכה לא נטענת
+function drawSimplePlayer(x, y, h, shirt, hands) {
+  const top = y - h / 2;
+  // רגליים
+  ctx.fillStyle = '#222';
+  ctx.fillRect(x - 9, top + h * 0.7, 7, h * 0.3);
+  ctx.fillRect(x + 2, top + h * 0.7, 7, h * 0.3);
+  // חולצה
+  ctx.fillStyle = shirt;
+  ctx.fillRect(x - 13, top + h * 0.28, 26, h * 0.44);
+  // ידיים
+  ctx.fillStyle = hands;
+  ctx.beginPath();
+  ctx.arc(x - 17, top + h * 0.55, 5, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.beginPath();
+  ctx.arc(x + 17, top + h * 0.55, 5, 0, Math.PI * 2);
+  ctx.fill();
+  // ראש
+  ctx.fillStyle = '#f2c79b';
+  ctx.beginPath();
+  ctx.arc(x, top + h * 0.15, h * 0.14, 0, Math.PI * 2);
+  ctx.fill();
 }
 
 function drawHint() {
